@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="robots" content="noindex">
+<title>脱毛カルテ 試作</title>
+<style>
+:root{--head:#cdeaf8;--sel:#a9daf2;--strong:#1f6685;--tab:#e4f3fb;--soft:#f5fbfe;--line:#cfe0e8;--text:#263238;--warn:#b3261e}
+:root[data-color="green"]{--head:#dff0c4;--sel:#c6e59a;--strong:#4a6b1c;--tab:#ecf6dd;--soft:#fafdf5;--line:#d9e5c8}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif;color:var(--text);background:var(--soft);font-size:16px}
+header{background:var(--head);color:var(--strong);padding:8px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+header b{margin-right:auto}
+.notice{background:#fff3cd;padding:4px 12px;font-size:13px}
+nav{display:flex;gap:4px;overflow-x:auto;padding:8px 8px 0;border-bottom:2px solid var(--sel)}
+nav button{border:0;background:var(--tab);border-radius:8px 8px 0 0;padding:10px 14px;white-space:nowrap}
+nav button.on{background:var(--sel);color:var(--strong);font-weight:bold}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:#fff;border-radius:8px;padding:8px 12px}
+button.primary{background:var(--sel);color:var(--strong);border-color:var(--strong);font-weight:bold}
+button.on{background:var(--sel);color:var(--strong);border-color:var(--strong);font-weight:bold}
+header button,header select{background:#fff;color:var(--text);border:0;border-radius:8px;padding:8px 10px;width:auto}
+#shape{width:auto}
+#alert{padding:6px 12px;background:var(--tab);color:var(--strong);font-weight:bold;font-size:14px}
+#alert em{font-style:normal;color:var(--warn)}
+main{padding:12px;max-width:1100px;margin:0 auto}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+h2{font-size:17px;margin:0 0 10px;color:var(--strong)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+label.f{display:flex;flex-direction:column;font-size:13px;gap:3px}
+input[type=text],input[type=date],input[type=tel],input[type=number],select,textarea{border:1px solid var(--line);border-radius:8px;padding:9px;background:#fff;width:100%;font-size:16px}
+textarea{min-height:70px}
+.q{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line)}
+.q span{flex:1;min-width:220px}
+.q input[type=text]{flex-basis:100%}
+.chk{display:flex;flex-wrap:wrap;gap:6px}
+.tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px}
+.tools .sep{width:1px;height:28px;background:var(--line);margin:0 4px}
+.pen{display:flex;align-items:center;gap:6px}
+.pen i{width:16px;height:16px;border-radius:50%;display:inline-block;border:1px solid #fff}
+.stage{background:#fff;border:1px solid var(--line);border-radius:12px;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.stage svg{display:block;width:100%;height:60vh}
+.stage.sig svg{height:180px;min-height:0}
+.small{font-size:13px;color:#5f6b72}
+.rec{border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:8px;font-size:14px}
+.rec .thumbs{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-top:8px}
+.rec .thumbs svg{width:100%;height:220px;border:1px solid var(--line);border-radius:8px}
+</style>
+</head>
+<body>
+<header>
+  <b>脱毛カルテ（試作）</b>
+  <select id="who" aria-label="お客様を選ぶ"></select>
+  <button id="add">＋新しいお客様</button>
+  <button id="export">控えを保存</button>
+  <button id="importBtn">控えを読み込む</button>
+  <button id="color"></button>
+  <input type="file" id="import" accept=".json" hidden>
+</header>
+<div class="notice">試作版です。本物のお客様の情報は入れないでください。入力内容はこの端末のブラウザの中だけに保存されます。</div>
+<div id="alert" hidden></div>
+<nav id="nav"></nav>
+<main id="main"></main>
+
+<script>
+"use strict";
+const KEY = "datsumo-karte-trial-v1";
+const TABS = [["info","基本情報"],["q","問診票"],["body","全身図"],["face","顔"],["vio","VIO"],["rec","施術記録"],["agree","同意書・署名"]];
+/* [番号, 質問, 「はい」のとき上に出す注意（空なら出さない）] */
+const QUESTIONS = [
+ ["sun","最近3週間以内に、日焼け（日焼けマシン含む）をしましたか","日焼け"],
+ ["photo","光に敏感な体質（光線過敏症）ですか","光線過敏"],
+ ["med","いま飲んでいる薬・塗っている薬はありますか（薬の名前も）","服薬中"],
+ ["blood","血液を固まりにくくする薬を使っていますか","血液の薬"],
+ ["immune","免疫の病気がある、または免疫をおさえる薬を使っていますか","免疫"],
+ ["preg","妊娠中、またはその可能性がありますか","妊娠"],
+ ["nurse","授乳中ですか","授乳中"],
+ ["disease","持病はありますか（糖尿病・心臓病・てんかん・膠原病など）","持病"],
+ ["cancer","がんの治療中、またはかかったことがありますか","がん"],
+ ["skin","ヘルペス・炎症・湿疹・傷はありますか","皮膚の異常"],
+ ["keloid","ケロイド体質（傷あとが盛り上がる）ですか","ケロイド"],
+ ["tattoo","タトゥー・アートメイクはありますか（場所も）","タトゥー"],
+ ["mole","大きなほくろ・あざ・シミはありますか（場所も）","ほくろ・あざ"],
+ ["beauty","美容の施術を受けた部位はありますか（注入・金の糸など）","美容施術歴"],
+ ["device","ペースメーカーなど体内に機器がありますか","体内の機器"],
+ ["allergy","アレルギーはありますか（化粧品・金属・薬・食物など）","アレルギー"],
+ ["vaccine","1か月以内に予防接種を受けましたか","予防接種"],
+ ["period","現在、生理中ですか","生理中"],
+ ["condition","今日、発熱・飲酒・寝不足など体調の不安はありますか","体調"]
+];
+const PARTS = ["顔","うなじ","首","わき","胸","お腹","背中（上）","背中（下）","ヒップ","ひじ上","ひじ下","手の甲・指","ひざ上","ひざ下","足の甲・指","Vライン","Iライン","Oライン"];
+const PENS = [["#1565c0","照射する"],["#d32f2f","照射しない"],["#ef6c00","肌トラブル"],["#7b1fa2","ほくろ・タトゥー"],["#222222","メモ"]];
+const SHAPES = {
+ "指定なし":"",
+ "ハイジニーナ（すべて）":"",
+ "ナチュラル":"M105,288 L195,288 L150,395 Z",
+ "トライアングル":"M120,305 L180,305 L150,372 Z",
+ "オーバル":"M150,290 C192,290 192,385 150,385 C108,385 108,290 150,290 Z",
+ "スクエア":"M110,298 L190,298 L174,368 L126,368 Z",
+ "Iの形":"M140,290 L160,290 L160,388 L140,388 Z",
+ "ハート":"M150,318 C165,285 210,305 190,338 L150,380 L110,338 C90,305 135,285 150,318 Z"
+};
+
+/* ---------- 保存 ---------- */
+const today = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0,10); };
+const newCustomer = name => ({id: Date.now().toString(36) + Math.random().toString(36).slice(2,6), info:{name}, q:{}, parts:[], draw:{}, shape:"指定なし", records:[], agree:{}});
+let data;
+try { data = JSON.parse(localStorage.getItem(KEY)); } catch(e) {}
+if (!data || !Array.isArray(data.customers) || !data.customers.length) {
+  data = {customers:[newCustomer("見本 花子")]};
+  data.current = data.customers[0].id;
+}
+const cur = () => data.customers.find(c => c.id === data.current) || data.customers[0];
+function save(){
+  try { localStorage.setItem(KEY, JSON.stringify(data)); }
+  catch(e) { alert("保存できませんでした。「控えを保存」でファイルに残してください。"); }
+}
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const $ = s => document.querySelector(s);
+
+/* ---------- 図 ---------- */
+const OUT = 'fill="none" stroke="#5f676d" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"';
+const DASH = 'fill="none" stroke="#aab4ba" stroke-width="1.4" stroke-dasharray="5 4"';
+const T = (x,y,s,size=13,anchor="middle") => `<text x="${x}" y="${y}" font-size="${size}" text-anchor="${anchor}" fill="#75808a">${s}</text>`;
+const mirror = (cx,inner) => `<g transform="translate(${cx},0)">${inner}</g><g transform="translate(${cx},0) scale(-1,1)">${inner}</g>`;
+const HALF = "M0,20 C28,20 42,42 42,68 C42,84 38,96 32,106 C27,114 22,118 18,122 L18,138 C30,150 55,150 76,160 C92,168 98,182 100,200 L112,270 L126,350 C132,362 142,380 138,398 C136,406 130,402 128,394 L126,408 C124,416 118,414 118,406 C116,414 109,412 110,402 C106,406 102,402 104,390 L106,356 L88,286 L68,214 C64,240 52,265 50,290 C52,315 68,335 70,370 C72,420 64,465 54,505 C52,530 60,560 52,592 L36,652 C38,665 52,678 50,688 C40,697 18,695 14,688 L16,652 C14,620 8,580 14,540 C18,520 12,500 12,480 C8,440 4,405 0,382";
+
+function bodySVG(){
+  const common = `<path d="M88,284 L113,273 M106,356 L126,350 M13,505 L55,505 M16,652 L36,652" ${DASH}/>`;
+  const front = `<path d="${HALF}" ${OUT}/>${common}<path d="M0,140 L18,138 M0,236 L56,236 M0,382 L66,338 M68,214 L76,168" ${DASH}/><circle cx="0" cy="300" r="1.5" fill="#5f676d"/>`;
+  const back = `<path d="${HALF}" ${OUT}/>${common}<path d="M0,118 L20,120 M0,140 L18,138 M0,240 L56,240 M0,322 L55,322 M68,214 L76,168" ${DASH}/><path d="M0,330 L0,382 M2,382 C20,402 52,398 68,380" ${OUT}/>`;
+  const side = (cx,items) => items.map(([x,y,s]) => T(cx+x,y,s,13,"start")).join("");
+  return mirror(200,front) + mirror(600,back)
+    + T(200,714,"前",16) + T(600,714,"後ろ",16)
+    + T(200,134,"首",11) + T(200,196,"胸") + T(200,282,"お腹")
+    + side(200,[[110,225,"ひじ上"],[130,312,"ひじ下"],[144,390,"手の甲・指"],[82,450,"ひざ上"],[74,580,"ひざ下"],[62,682,"足の甲・指"]])
+    + T(600,133,"うなじ",11) + T(600,196,"背中（上）") + T(600,284,"背中（下）") + T(600,356,"ヒップ",12);
+}
+function faceSVG(){
+  const half = `<path d="M0,60 C95,60 150,130 150,240 C150,300 140,350 118,392 C90,440 45,475 0,475" ${OUT}/>
+   <path d="M0,115 C70,115 125,150 148,210" ${DASH}/><path d="M40,222 Q70,206 108,220" ${OUT}/>
+   <ellipse cx="72" cy="252" rx="26" ry="12" ${OUT}/><ellipse cx="74" cy="244" rx="52" ry="40" fill="#f3c9c9" opacity=".3"/>
+   <path d="M150,235 C178,228 176,305 142,312" ${OUT}/><path d="M118,280 L128,345" ${DASH}/>
+   <path d="M62,448 L62,520 C75,545 120,555 170,570" ${OUT}/><path d="M0,430 C30,430 50,440 62,448" ${DASH}/>`;
+  const mid = `<path d="M-8,250 L-14,318 Q0,332 14,318 L8,250 M-38,372 Q0,356 38,372 Q0,404 -38,372 M-38,372 L38,372" ${OUT}/>`;
+  return mirror(250,half) + `<g transform="translate(250,0)">${mid}</g>`
+    + T(250,100,"おでこ") + T(250,200,"眉の間",11) + T(250,350,"鼻の下",11) + T(250,420,"あご") + T(250,505,"あご下・首")
+    + T(150,325,"ほほ") + T(350,325,"ほほ") + T(425,370,"もみあげ・耳まわり",11)
+    + T(250,600,"うすい赤の部分（目のまわり）は照射しない",14);
+}
+function vioSVG(shape){
+  const v = `<path d="M45,60 C42,150 20,240 28,330 C34,390 45,440 55,480" ${OUT}/><path d="M255,60 C258,150 280,240 272,330 C266,390 255,440 245,480" ${OUT}/>
+   <circle cx="150" cy="100" r="5" ${OUT}/>
+   <path d="M38,250 C85,300 125,365 140,432 L132,482 M262,250 C215,300 175,365 160,432 L168,482" ${OUT}/>
+   <path d="M62,272 Q150,250 238,272 M112,268 L140,432 M188,268 L160,432" ${DASH}/>
+   ${T(150,236,"V上")}${T(150,282,"V中央")}${T(86,318,"Vサイド",12)}${T(214,318,"Vサイド",12)}
+   ${SHAPES[shape] ? `<path d="${SHAPES[shape]}" fill="#2e7d32" fill-opacity=".12" stroke="#2e7d32" stroke-width="2" stroke-dasharray="6 4"/>` : ""}`;
+  const i = `<path d="M360,60 C400,150 400,370 345,480 M540,60 C500,150 500,370 555,480" ${OUT}/>
+   <ellipse cx="450" cy="265" rx="26" ry="112" fill="#e2e6e9" stroke="#75808a" stroke-width="1.5"/>
+   <ellipse cx="450" cy="268" rx="62" ry="158" ${DASH}/><path d="M388,268 L424,268 M476,268 L512,268 M450,110 L450,153 M450,377 L450,426" ${DASH}/>
+   ${T(450,88,"前（V側）")}${T(450,460,"後ろ（O側）")}${T(406,215,"I右",12)}${T(494,215,"I左",12)}${T(450,260,"粘膜",11)}${T(450,277,"照射不可",10)}`;
+  const o = `<path d="M750,90 C660,95 615,190 622,285 C632,385 700,420 748,380 M750,90 C840,95 885,190 878,285 C868,385 800,420 752,380" ${OUT}/>
+   <path d="M750,150 L750,235 M750,305 L750,380 M690,405 L672,480 M810,405 L828,480" ${OUT}/>
+   <circle cx="750" cy="270" r="48" ${DASH}/><circle cx="750" cy="270" r="5" fill="#75808a"/>${T(750,345,"Oライン")}`;
+  return v + i + o + T(150,32,"V（正面）",17) + T(450,32,"I（下から）",17) + T(750,32,"O（後ろ）",17)
+    + T(150,508,"左右は、お客様の体の向きで確認",11);
+}
+const FIG = {
+  body:{svg:bodySVG, views:{"全体":"0 0 800 725","前":"20 0 360 725","後ろ":"420 0 360 725"}},
+  face:{svg:faceSVG, views:{"全体":"0 20 500 600"}},
+  vio:{svg:() => vioSVG(cur().shape), views:{"全体":"0 0 900 520","V":"0 0 300 520","I":"300 0 300 520","O":"600 0 300 520"}}
+};
+
+/* ---------- 手書き ---------- */
+let tool = {color:PENS[0][0], width:3, erase:false, finger:false};
+let view = "全体";
+const history = {};
+const NS = "http://www.w3.org/2000/svg";
+const pathD = p => "M" + p.map(a => a.join(",")).join(" L") + (p.length === 1 ? " l0.1,0" : "");
+const strokeSVG = s => `<path d="${esc(pathD(s.p))}" fill="none" stroke="${esc(s.c)}" stroke-width="${Number(s.w)||3}" stroke-linecap="round" stroke-linejoin="round" opacity=".85"/>`;
+
+function attachPad(stage, key, getList, setList, opt = {}){
+  const svg = stage.querySelector("svg"), layer = svg.querySelector(".ink");
+  let active = null, stroke = null, el = null, before = null;
+  const render = () => layer.innerHTML = getList().map(strokeSVG).join("");
+  const point = e => {
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+    return [Math.round(p.x*10)/10, Math.round(p.y*10)/10];
+  };
+  const eraseAt = ([x,y]) => {
+    const left = getList().filter(s => !s.p.some((a,i) => {
+      const b = s.p[i+1] || a, dx = b[0]-a[0], dy = b[1]-a[1], len = dx*dx+dy*dy;
+      const t = len ? Math.max(0, Math.min(1, ((x-a[0])*dx + (y-a[1])*dy)/len)) : 0;
+      return Math.hypot(x-a[0]-t*dx, y-a[1]-t*dy) < 10;
+    }));
+    if (left.length !== getList().length) { setList(left); render(); }
+  };
+  stage.addEventListener("pointerdown", e => {
+    const allowed = e.pointerType !== "touch" || opt.signature || tool.finger;
+    if (!allowed || e.button > 0) return;
+    /* ペンが来たら、先に触れた指（手のひら）の線は取り消して、ペンを優先 */
+    if (active !== null) {
+      if (!(e.pointerType === "pen" && active.type === "touch")) return;
+      cancel();
+    }
+    e.preventDefault();
+    active = {id:e.pointerId, type:e.pointerType};
+    try { stage.setPointerCapture(e.pointerId); } catch(_) {}
+    before = JSON.stringify(getList());
+    if (tool.erase && !opt.signature) { eraseAt(point(e)); return; }
+    const press = e.pointerType === "pen" && e.pressure > 0 ? 0.6 + e.pressure*0.9 : 1;
+    stroke = {c: opt.signature ? "#222222" : tool.color, w: Math.round((opt.signature ? 3 : tool.width)*press*10)/10, p:[point(e)]};
+    el = document.createElementNS(NS, "g");
+    el.innerHTML = strokeSVG(stroke);
+    layer.appendChild(el);
+  });
+  stage.addEventListener("pointermove", e => {
+    if (!active || e.pointerId !== active.id) return;
+    const list = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    for (const ev of (list.length ? list : [e])) {
+      if (stroke) stroke.p.push(point(ev)); else eraseAt(point(ev));
+    }
+    if (stroke) el.firstChild.setAttribute("d", pathD(stroke.p));
+  });
+  function cancel(){ if (before !== null) setList(JSON.parse(before)); active = stroke = null; render(); }
+  const end = e => {
+    if (!active || e.pointerId !== active.id) return;
+    if (stroke) setList(getList().concat(stroke));
+    if (JSON.stringify(getList()) !== before) {
+      const h = history[cur().id + key] ||= {undo:[], redo:[]};
+      h.undo.push(before); h.redo = []; save();
+    }
+    active = stroke = null; render();
+  };
+  stage.addEventListener("pointerup", end);
+  stage.addEventListener("pointercancel", end);
+  /* iPadの手書き文字入力・拡大鏡・画面スクロールを止める */
+  for (const t of ["touchstart","touchmove"]) stage.addEventListener(t, e => e.preventDefault(), {passive:false});
+  render();
+  return {
+    step(from, to){
+      const h = history[cur().id + key];
+      if (!h || !h[from].length) return;
+      h[to].push(JSON.stringify(getList())); setList(JSON.parse(h[from].pop())); save(); render();
+    },
+    clear(){
+      if (!getList().length || !confirm("この図の書き込みをすべて消しますか？（「戻す」で戻せます）")) return;
+      const h = history[cur().id + key] ||= {undo:[], redo:[]};
+      h.undo.push(JSON.stringify(getList())); h.redo = []; setList([]); save(); render();
+    }
+  };
+}
+
+/* ---------- 色の切り替え（色が決まったら外す） ---------- */
+const COLOR_KEY = KEY + "-color";
+function setColor(c){
+  document.documentElement.dataset.color = c;
+  $("#color").textContent = c === "green" ? "色：黄緑（押すと水色）" : "色：水色（押すと黄緑）";
+  try { localStorage.setItem(COLOR_KEY, c); } catch(e) {}
+}
+let savedColor; try { savedColor = localStorage.getItem(COLOR_KEY); } catch(e) {}
+setColor(savedColor === "green" ? "green" : "blue");
+$("#color").addEventListener("click", () => setColor(document.documentElement.dataset.color === "green" ? "blue" : "green"));
+
+/* ---------- 画面 ---------- */
+let tab = TABS.some(t => t[0] === location.hash.slice(1)) ? location.hash.slice(1) : "info";
+
+function field(label, obj, k, type = "text"){
+  return `<label class="f">${label}<input type="${type}" data-o="${obj}" data-k="${k}" value="${esc(cur()[obj][k])}"></label>`;
+}
+function renderAlert(){
+  const c = cur();
+  const hits = QUESTIONS.filter(q => q[2] && c.q[q[0]] === "はい").map(q => q[2]);
+  const unanswered = QUESTIONS.filter(q => !c.q[q[0]]).length;
+  const box = $("#alert");
+  box.hidden = !hits.length && !unanswered;
+  box.innerHTML = (hits.length ? `<em>⚠ 施術前に確認：${hits.join("・")}</em>` : "") + (unanswered ? `${hits.length ? "　／　" : ""}問診の未回答 ${unanswered}件` : "");
+}
+function renderHeader(){
+  $("#who").innerHTML = data.customers.map(c => `<option value="${esc(c.id)}" ${c.id === cur().id ? "selected" : ""}>${esc(c.info.name || "（名前なし）")}</option>`).join("");
+}
+const views = {
+  info(){
+    const c = cur();
+    return `<div class="card"><h2>基本情報</h2><div class="grid">
+      ${field("お名前","info","name")}${field("ふりがな","info","kana")}${field("生年月日","info","birth","date")}${field("電話番号","info","tel","tel")}
+      ${field("初回来店日","info","first","date")}${field("担当","info","staff")}${field("ご来店のきっかけ","info","source")}${field("肌質（普通・乾燥・敏感など）","info","skin")}
+      ${field("日焼けしたときの反応（赤くなる・黒くなる）","info","tan")}${field("毛の状態（太さ・濃さ）","info","hair")}${field("自己処理の方法と頻度","info","self")}${field("脱毛の経験（方式・部位・回数）","info","exp")}
+    </div></div>
+    <div class="card"><h2>ご希望の部位</h2><div class="chk">${PARTS.map(p => `<button data-part="${p}" class="${c.parts.includes(p) ? "on" : ""}">${p}</button>`).join("")}</div></div>`;
+  },
+  q(){
+    const c = cur();
+    return `<div class="card"><h2>問診票</h2><p class="small">「はい」の項目は、画面の上に注意として表示されます。施術できるかの判断は、お店の基準と機器の説明書で行ってください。</p>
+    ${QUESTIONS.map(([k,text]) => `<div class="q"><span>${text}</span>
+      ${["いいえ","はい"].map(a => `<button data-q="${k}" data-a="${a}" class="${c.q[k] === a ? "on" : ""}">${a}</button>`).join("")}
+      ${c.q[k] === "はい" ? `<input type="text" data-o="q" data-k="${k}_memo" placeholder="くわしく（薬の名前・場所など）" value="${esc(c.q[k+"_memo"])}">` : ""}</div>`).join("")}
+    <div class="grid" style="margin-top:12px">${field("回答日","q","date","date")}${field("そのほか気になること","q","other")}</div></div>`;
+  },
+  fig(){
+    const f = FIG[tab];
+    return `${tab === "vio" ? `<div class="tools"><b>残す形：</b><select id="shape">${Object.keys(SHAPES).map(s => `<option ${s === cur().shape ? "selected" : ""}>${s}</option>`).join("")}</select></div>` : ""}
+    <div class="tools">
+      ${PENS.map(([c,n]) => `<button class="pen ${!tool.erase && tool.color === c ? "on" : ""}" data-color="${c}"><i style="background:${c}"></i>${n}</button>`).join("")}
+      <span class="sep"></span>
+      ${[[2,"細"],[3,"中"],[7,"太"]].map(([w,n]) => `<button data-width="${w}" class="${tool.width === w ? "on" : ""}">${n}</button>`).join("")}
+      <button data-act="erase" class="${tool.erase ? "on" : ""}">消しゴム</button>
+      <button data-act="undo">戻す</button><button data-act="redo">進む</button><button data-act="clear">全消し</button>
+      <span class="sep"></span>
+      <button data-act="finger" class="${tool.finger ? "on" : ""}">指でも書く：${tool.finger ? "入" : "切"}</button>
+      ${Object.keys(f.views).length > 1 ? `<span class="sep"></span>` + Object.keys(f.views).map(v => `<button data-view="${v}" class="${view === v ? "on" : ""}">${v}</button>`).join("") : ""}
+    </div>
+    <div class="stage" id="stage"><svg viewBox="${f.views[view] || f.views["全体"]}">${f.svg()}<g class="ink"></g></svg></div>`;
+  },
+  rec(){
+    const c = cur(), last = c.records[0];
+    const inp = (id,label,type="text",val="") => `<label class="f">${label}<input type="${type}" id="r_${id}" value="${esc(val)}" ${type === "number" ? 'step="any" inputmode="decimal"' : ""}></label>`;
+    return `<div class="card"><h2>今回の施術を記録</h2><div class="grid">
+      ${inp("date","施術日","date",today())}${inp("count","何回目","number",c.records.length+1)}${inp("staff","担当","text",c.info.staff)}
+      ${inp("change","前回の問診からの変化（なし／内容）")}
+      ${inp("part","照射した部位")}${inp("power","出力（J/cm²：光の強さ）","number")}${inp("shots","ショット数（照射回数）","number")}${inp("hz","周波数（Hz：1秒の回数）","number")}
+      ${inp("before","施術前の肌の状態")}${inp("after","施術後の肌の状態")}${inp("cool","冷却の方法")}${inp("next","次回の目安日","date")}
+    </div><label class="f" style="margin-top:10px">メモ<textarea id="r_memo"></textarea></label>
+    <p class="small">登録すると、今の全身図・顔・VIOの書き込みも、この日の記録として一緒に残ります。</p>
+    <button class="primary" data-act="addRec">この内容で登録</button></div>
+    <div class="card"><h2>これまでの記録${last ? `（前回 ${esc(last.date)}）` : ""}</h2>
+    ${c.records.map((r,i) => `<div class="rec"><b>${esc(r.date)}　${esc(r.count)}回目</b>　担当：${esc(r.staff)}<br>
+      部位：${esc(r.part)}／出力：${esc(r.power)}／ショット：${esc(r.shots)}／周波数：${esc(r.hz)}<br>
+      肌（前）：${esc(r.before)}／肌（後）：${esc(r.after)}／冷却：${esc(r.cool)}<br>
+      問診の変化：${esc(r.change)}／次回：${esc(r.next)}<br>${esc(r.memo)}<br>
+      <button data-thumb="${i}">この日の図を見る</button> <button data-delrec="${i}">削除</button><div class="thumbs" id="th${i}"></div></div>`).join("") || '<p class="small">まだ記録はありません。</p>'}</div>`;
+  },
+  agree(){
+    const c = cur();
+    const items = ["脱毛の効果や回数には個人差があることを理解しました","赤み・ひりつき・毛穴の炎症などが起こる場合があることを理解しました","施術の前後は日焼けを避けます","体調・薬・妊娠などに変化があれば、施術前に伝えます","個人情報（健康に関する情報を含む）を、施術と安全確認のために取得・利用することに同意します"];
+    const sig = (id,label) => `<h2 style="margin-top:14px">${label}</h2><div class="stage sig" id="${id}"><svg viewBox="0 0 600 180"><path d="M30,140 L570,140" ${DASH}/><g class="ink"></g></svg></div><button data-clearsig="${id}">署名を書き直す</button>`;
+    return `<div class="card"><h2>確認と同意</h2><p class="small">この文は試作用の仮の文です。実際に使う前に、専門家の確認が必要です。</p>
+      ${items.map((t,i) => `<div class="q"><span>${t}</span><button data-agree="${i}" class="${c.agree["c"+i] ? "on" : ""}">${c.agree["c"+i] ? "✓ 確認済み" : "確認する"}</button></div>`).join("")}
+      <div class="grid" style="margin-top:12px">${field("同意日","agree","date","date")}${field("保護者のお名前（18歳未満の場合）","agree","guardian")}</div>
+      ${sig("sign","ご本人の署名")}${sig("signG","保護者の署名（18歳未満の場合）")}</div>`;
+  }
+};
+
+let pad = null;
+/* 図の上では指でスクロールできないため、図が画面内に収まる高さにする */
+function fitStage(){
+  const svg = $("#stage svg"); if (!svg) return;
+  const top = svg.getBoundingClientRect().top + window.scrollY;
+  svg.style.height = Math.max(320, window.innerHeight - top - 16) + "px";
+}
+window.addEventListener("resize", fitStage);
+function render(){
+  renderHeader(); renderAlert();
+  $("#nav").innerHTML = TABS.map(([k,n]) => `<button data-tab="${k}" class="${tab === k ? "on" : ""}">${n}</button>`).join("");
+  $("#main").innerHTML = (FIG[tab] ? views.fig() : views[tab]());
+  pad = null;
+  if (FIG[tab]) {
+    const c = cur(), key = tab;
+    pad = attachPad($("#stage"), key, () => c.draw[key] || [], v => c.draw[key] = v);
+    fitStage();
+  }
+  if (tab === "agree") {
+    const c = cur();
+    for (const id of ["sign","signG"]) attachPad($("#"+id), id, () => c.agree[id] || [], v => c.agree[id] = v, {signature:true});
+  }
+}
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const d = b.dataset, c = cur();
+  if (d.tab) { tab = d.tab; view = "全体"; location.hash = tab; }
+  else if (d.part) { c.parts = c.parts.includes(d.part) ? c.parts.filter(p => p !== d.part) : c.parts.concat(d.part); save(); }
+  else if (d.q) { c.q[d.q] = d.a; save(); }
+  else if (d.color) { tool.color = d.color; tool.erase = false; }
+  else if (d.width) { tool.width = Number(d.width); tool.erase = false; }
+  else if (d.view) view = d.view;
+  else if (d.agree !== undefined) { c.agree["c"+d.agree] = !c.agree["c"+d.agree]; save(); }
+  else if (d.clearsig) { if (!confirm("署名を消して書き直しますか？")) return; c.agree[d.clearsig] = []; save(); }
+  else if (d.thumb !== undefined) {
+    const r = c.records[d.thumb];
+    $("#th"+d.thumb).innerHTML = Object.entries(FIG).map(([k,f]) => `<svg viewBox="${f.views["全体"]}">${k === "vio" ? vioSVG(r.shape) : f.svg()}${(r.draw[k] || []).map(strokeSVG).join("")}</svg>`).join("");
+    return;
+  }
+  else if (d.delrec !== undefined) { if (!confirm("この日の記録を削除しますか？元に戻せません。")) return; c.records.splice(d.delrec,1); save(); }
+  else if (d.act === "erase") tool.erase = !tool.erase;
+  else if (d.act === "finger") tool.finger = !tool.finger;
+  else if (d.act === "undo") return pad.step("undo","redo");
+  else if (d.act === "redo") return pad.step("redo","undo");
+  else if (d.act === "clear") return pad.clear();
+  else if (d.act === "addRec") {
+    const r = {};
+    for (const el of document.querySelectorAll("[id^=r_]")) r[el.id.slice(2)] = el.value;
+    r.draw = JSON.parse(JSON.stringify(c.draw)); r.shape = c.shape;
+    c.records.unshift(r); c.records.sort((a,b) => b.date.localeCompare(a.date)); save();
+  }
+  else if (b.id === "add") {
+    const name = prompt("お客様のお名前（試作では仮の名前にしてください）"); if (!name) return;
+    const n = newCustomer(name); data.customers.push(n); data.current = n.id; tab = "info"; save();
+  }
+  else if (b.id === "export") {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], {type:"application/json"}));
+    a.download = `脱毛カルテ控え_${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); return;
+  }
+  else if (b.id === "importBtn") return $("#import").click();
+  else return;
+  render();
+});
+document.addEventListener("input", e => {
+  const d = e.target.dataset;
+  if (d.o) { cur()[d.o][d.k] = e.target.value; save(); if (d.k === "name") renderHeader(); }
+});
+document.addEventListener("change", async e => {
+  if (e.target.id === "who") { data.current = e.target.value; save(); render(); }
+  if (e.target.id === "shape") { cur().shape = e.target.value; save(); render(); }
+  if (e.target.id === "import" && e.target.files[0]) {
+    try {
+      const d = JSON.parse(await e.target.files[0].text());
+      const ok = Array.isArray(d.customers) && d.customers.length && d.customers.every(c => c.id && c.info && c.q && c.draw && c.agree && Array.isArray(c.parts) && Array.isArray(c.records));
+      if (!ok) throw 0;
+      if (confirm("今の内容を、控えの内容に置きかえます。よろしいですか？")) { data = d; save(); render(); }
+    } catch(_) { alert("このファイルは読み込めませんでした。"); }
+    e.target.value = "";
+  }
+});
+render();
+</script>
+</body>
+</html>
