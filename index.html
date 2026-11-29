@@ -32,7 +32,7 @@ main{padding:12px;max-width:1100px;margin:0 auto}
 h2{font-size:17px;margin:0 0 10px;color:var(--strong)}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
 label.f{display:flex;flex-direction:column;font-size:13px;gap:3px}
-input[type=text],input[type=date],input[type=tel],input[type=number],select,textarea{border:1px solid var(--line);border-radius:8px;padding:9px;background:#fff;width:100%;font-size:16px}
+input[type=text],input[type=date],input[type=tel],input[type=number],input[type=datetime-local],select,textarea{border:1px solid var(--line);border-radius:8px;padding:9px;background:#fff;width:100%;font-size:16px}
 textarea{min-height:70px}
 .q{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line)}
 .q span{flex:1;min-width:220px}
@@ -49,6 +49,15 @@ textarea{min-height:70px}
 .rec{border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:8px;font-size:14px}
 .rec .thumbs{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-top:8px}
 .rec .thumbs svg{width:100%;height:220px;border:1px solid var(--line);border-radius:8px}
+.slots{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.slot{display:flex;flex-direction:column;gap:6px;text-align:center;font-size:14px;min-width:0}
+.slot .frame{height:min(42vh,360px);border:1px dashed var(--line);border-radius:10px;background:var(--soft);display:flex;align-items:center;justify-content:center;overflow:hidden;color:#5f6b72}
+.slot img{width:100%;height:100%;object-fit:contain;cursor:zoom-in}
+.pick{border:1px solid var(--strong);background:var(--sel);color:var(--strong);font-weight:bold;border-radius:8px;padding:8px;cursor:pointer}
+#zoom{position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:20;display:flex;align-items:center;justify-content:center;cursor:zoom-out}
+#zoom[hidden]{display:none}
+#zoom img{max-width:96vw;max-height:96vh}
+@media (max-width:600px){.slots{grid-template-columns:1fr 1fr}}
 </style>
 </head>
 <body>
@@ -67,11 +76,12 @@ textarea{min-height:70px}
 <nav id="nav"></nav>
 <main id="main"></main>
 <div id="toast" role="status" hidden></div>
+<div id="zoom" hidden><img alt="拡大した写真"></div>
 
 <script>
 "use strict";
 const KEY = "datsumo-karte-trial-v1";
-const TABS = [["info","基本情報"],["q","問診票"],["body","全身図"],["face","顔"],["vio","VIO"],["rec","施術記録"],["agree","同意書・署名"]];
+const TABS = [["info","基本情報"],["q","問診票"],["body","全身図"],["face","顔"],["vio","VIO"],["rec","施術記録"],["photo","写真"],["agree","同意書・署名"]];
 /* [番号, 質問, 「はい」のとき上に出す注意（空なら出さない）] */
 const QUESTIONS = [
  ["sun","最近3週間以内に、日焼け（日焼けマシン含む）をしましたか","日焼け"],
@@ -94,6 +104,7 @@ const QUESTIONS = [
  ["period","現在、生理中ですか","生理中"],
  ["condition","今日、発熱・飲酒・寝不足など体調の不安はありますか","体調"]
 ];
+const SLOTS = [["before","ビフォー（施術前）"],["after","アフター（施術後）"],["other","その他"]];
 const PARTS = ["顔","うなじ","首","わき","胸","お腹","背中（上）","背中（下）","ヒップ","ひじ上","ひじ下","手の甲・指","ひざ上","ひざ下","足の甲・指","Vライン","Iライン","Oライン"];
 const PENS = [["#1565c0","照射する"],["#d32f2f","照射しない"],["#ef6c00","肌トラブル"],["#7b1fa2","ほくろ・タトゥー"],["#222222","メモ"]];
 const SHAPES = {
@@ -129,6 +140,72 @@ function toast(text){
 }
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const $ = s => document.querySelector(s);
+
+/* ---------- 写真（大きいので、別の保存場所 IndexedDB に入れる） ---------- */
+let dbPromise;
+function photoDB(){
+  return dbPromise ||= new Promise((res,rej) => {
+    const r = indexedDB.open(KEY + "-photos", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("p");
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => { dbPromise = null; rej(r.error); };
+  });
+}
+async function photoOp(mode, run){
+  const db = await photoDB();
+  return new Promise((res,rej) => {
+    const tx = db.transaction("p", mode), q = run(tx.objectStore("p"));
+    tx.oncomplete = () => res(q.result);
+    tx.onerror = tx.onabort = () => rej(tx.error);
+  });
+}
+const putPhoto = (id,v) => photoOp("readwrite", st => st.put(v,id));
+const getPhoto = id => photoOp("readonly", st => st.get(id));
+const delPhoto = id => photoOp("readwrite", st => st.delete(id));
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2,6);
+/* 長い辺を1600pxまでに縮めてJPEGにする（撮影場所などの付加情報も残らない） */
+async function shrink(file){
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const cv = document.createElement("canvas");
+    cv.width = Math.round(img.naturalWidth*k); cv.height = Math.round(img.naturalHeight*k);
+    const g = cv.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0,0,cv.width,cv.height); g.drawImage(img,0,0,cv.width,cv.height);
+    return cv.toDataURL("image/jpeg", 0.82);
+  } finally { URL.revokeObjectURL(url); }
+}
+const photoIds = d => d.customers.flatMap(c => (c.photos || []).flatMap(e => SLOTS.map(([k]) => e[k]).filter(Boolean)));
+const nowLocal = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0,16); };
+function loadPhotos(){
+  for (const img of document.querySelectorAll("img[data-pid]")) {
+    const lost = () => img.replaceWith("写真が見つかりません");
+    getPhoto(img.dataset.pid).then(v => v ? img.src = v : lost(), lost);
+  }
+}
+async function addPhotoFile(input){
+  const {entry, slot} = input.dataset, c = cur(), en = c.photos.find(x => x.id === entry), file = input.files[0];
+  input.value = "";
+  if (en[slot] && !confirm("今の写真を、選んだ写真に差し替えますか？")) return;
+  try {
+    const v = await shrink(file), id = "ph" + newId(), old = en[slot];
+    await putPhoto(id, v);
+    en[slot] = id;
+    if (!save()) { en[slot] = old; return; }
+    if (old) delPhoto(old).catch(() => {});
+    navigator.storage?.persist?.();
+    render(); toast("✓ 写真を保存しました");
+  } catch(_) { alert("この写真は保存できませんでした。別の写真で試すか、端末の空き容量を確認してください。"); }
+}
+async function exportBackup(){
+  const photoData = {};
+  try {
+    for (const id of photoIds(data)) { const v = await getPhoto(id); if (v) photoData[id] = v; }
+  } catch(_) { alert("写真を読み出せなかったため、予備ファイルを作れませんでした。"); return; }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({...data, photoData})], {type:"application/json"}));
+  a.download = `脱毛カルテ予備_${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
 
 /* ---------- 図 ---------- */
 const OUT = 'fill="none" stroke="#5f676d" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"';
@@ -342,9 +419,25 @@ const views = {
       問診の変化：${esc(r.change)}／次回：${esc(r.next)}<br>${esc(r.memo)}<br>
       <button data-thumb="${i}">この日の図を見る</button> <button data-delrec="${i}">削除</button><div class="thumbs" id="th${i}"></div></div>`).join("") || '<p class="small">まだ記録はありません。</p>'}</div>`;
   },
+  photo(){
+    const c = cur(), list = c.photos || [];
+    return `<div class="card"><h2>施術ごとの写真</h2>
+      <p class="small">撮影の前に、お客様の同意を確認してください。<b>V.I.Oは撮影せず、図に書き込んでください。</b>必要な範囲だけを写してください。</p>
+      ${c.agree.c5 ? "" : '<p style="color:var(--warn);font-weight:bold">⚠ 写真撮影の同意が未確認です（「同意書・署名」タブ）</p>'}
+      <button class="primary" data-act="addPhoto">＋ 写真の記録を追加</button></div>
+      ${list.map(e => `<div class="card"><div class="grid">
+        <label class="f">日時<input type="datetime-local" data-ph="${esc(e.id)}" data-k="date" value="${esc(e.date)}"></label>
+        <label class="f">部位<input type="text" data-ph="${esc(e.id)}" data-k="part" value="${esc(e.part)}" placeholder="例：ひざ下"></label>
+        <label class="f">メモ<input type="text" data-ph="${esc(e.id)}" data-k="memo" value="${esc(e.memo)}"></label></div>
+        <div class="slots">${SLOTS.map(([k,n]) => `<div class="slot"><b>${n}</b>
+          <div class="frame">${e[k] ? `<img data-pid="${esc(e[k])}" alt="${n}">` : "写真なし"}</div>
+          <label class="pick">${e[k] ? "写真を差し替える" : "写真を追加"}<input type="file" accept="image/*" data-entry="${esc(e.id)}" data-slot="${k}" hidden></label>
+          ${e[k] ? `<button data-delslot="${k}" data-entry="${esc(e.id)}">この写真を削除</button>` : ""}</div>`).join("")}</div>
+        <p><button data-delentry="${esc(e.id)}">この記録をまるごと削除</button></p></div>`).join("") || '<div class="card small">まだ写真の記録はありません。</div>'}`;
+  },
   agree(){
     const c = cur();
-    const items = ["脱毛の効果や回数には個人差があることを理解しました","赤み・ひりつき・毛穴の炎症などが起こる場合があることを理解しました","施術の前後は日焼けを避けます","体調・薬・妊娠などに変化があれば、施術前に伝えます","個人情報（健康に関する情報を含む）を、施術と安全確認のために取得・利用することに同意します"];
+    const items = ["脱毛の効果や回数には個人差があることを理解しました","赤み・ひりつき・毛穴の炎症などが起こる場合があることを理解しました","施術の前後は日焼けを避けます","体調・薬・妊娠などに変化があれば、施術前に伝えます","個人情報（健康に関する情報を含む）を、施術と安全確認のために取得・利用することに同意します","（任意）経過の記録のため、施術部位の写真を撮影・保存することに同意します（V.I.Oは撮影しません）"];
     const sig = (id,label) => `<h2 style="margin-top:14px">${label}</h2><div class="stage sig" id="${id}"><svg viewBox="0 0 600 180"><path d="M30,140 L570,140" ${DASH}/><g class="ink"></g></svg></div><button data-clearsig="${id}">署名を書き直す</button>`;
     return `<div class="card"><h2>確認と同意</h2><p class="small">この文は試作用の仮の文です。実際に使う前に、専門家の確認が必要です。</p>
       ${items.map((t,i) => `<div class="q"><span>${t}</span><button data-agree="${i}" class="${c.agree["c"+i] ? "on" : ""}">${c.agree["c"+i] ? "✓ 確認済み" : "確認する"}</button></div>`).join("")}
@@ -371,6 +464,7 @@ function render(){
     pad = attachPad($("#stage"), key, () => c.draw[key] || [], v => c.draw[key] = v);
     fitStage();
   }
+  if (tab === "photo") loadPhotos();
   if (tab === "agree") {
     const c = cur();
     for (const id of ["sign","signG"]) attachPad($("#"+id), id, () => c.agree[id] || [], v => c.agree[id] = v, {signature:true});
@@ -378,6 +472,9 @@ function render(){
 }
 
 document.addEventListener("click", e => {
+  const z = $("#zoom");
+  if (e.target.closest("#zoom")) { z.hidden = true; return; }
+  if (e.target.matches("img[data-pid]") && e.target.src) { z.firstElementChild.src = e.target.src; z.hidden = false; return; }
   const b = e.target.closest("button"); if (!b) return;
   const d = b.dataset, c = cur();
   if (d.tab) { tab = d.tab; view = "全体"; location.hash = tab; }
@@ -399,6 +496,20 @@ document.addEventListener("click", e => {
   else if (d.act === "undo") return pad.step("undo","redo");
   else if (d.act === "redo") return pad.step("redo","undo");
   else if (d.act === "clear") return pad.clear();
+  else if (d.act === "addPhoto") {
+    (c.photos ||= []).unshift({id: newId(), date: nowLocal(), part:"", memo:""}); save();
+  }
+  else if (d.delslot) {
+    const en = c.photos.find(x => x.id === d.entry);
+    if (!confirm("この写真を削除しますか？元に戻せません。")) return;
+    delPhoto(en[d.delslot]).catch(() => {}); delete en[d.delslot]; save();
+  }
+  else if (d.delentry) {
+    const en = c.photos.find(x => x.id === d.delentry);
+    if (!confirm("この記録を、写真ごと削除しますか？元に戻せません。")) return;
+    for (const [k] of SLOTS) if (en[k]) delPhoto(en[k]).catch(() => {});
+    c.photos = c.photos.filter(x => x !== en); save();
+  }
   else if (d.act === "addRec") {
     const r = {};
     for (const el of document.querySelectorAll("[id^=r_]")) r[el.id.slice(2)] = el.value;
@@ -413,11 +524,7 @@ document.addEventListener("click", e => {
     if (save()) toast(c.recDraft && Object.values(c.recDraft).some(v => v) ? "✓ 保存しました（施術記録は「この内容で登録」で一覧に入ります）" : "✓ 保存しました");
     return;
   }
-  else if (b.id === "export") {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], {type:"application/json"}));
-    a.download = `脱毛カルテ予備_${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); return;
-  }
+  else if (b.id === "export") return void exportBackup();
   else if (b.id === "importBtn") return $("#import").click();
   else return;
   render();
@@ -425,17 +532,22 @@ document.addEventListener("click", e => {
 document.addEventListener("input", e => {
   const d = e.target.dataset;
   if (e.target.id.startsWith("r_")) { (cur().recDraft ||= {})[e.target.id.slice(2)] = e.target.value; save(); }
+  if (d.ph) { const en = cur().photos.find(x => x.id === d.ph); en[d.k] = e.target.value; save(); }
   if (d.o) { cur()[d.o][d.k] = e.target.value; save(); if (d.k === "name") renderHeader(); }
 });
 document.addEventListener("change", async e => {
   if (e.target.id === "who") { data.current = e.target.value; save(); render(); }
   if (e.target.id === "shape") { cur().shape = e.target.value; save(); render(); }
+  if (e.target.dataset.slot && e.target.files[0]) await addPhotoFile(e.target);
   if (e.target.id === "import" && e.target.files[0]) {
     try {
       const d = JSON.parse(await e.target.files[0].text());
       const ok = Array.isArray(d.customers) && d.customers.length && d.customers.every(c => c.id && c.info && c.q && c.draw && c.agree && Array.isArray(c.parts) && Array.isArray(c.records));
       if (!ok) throw 0;
-      if (confirm("今の内容を、予備ファイルの内容に置きかえます。よろしいですか？")) { data = d; save(); render(); }
+      if (confirm("今の内容を、予備ファイルの内容に置きかえます。よろしいですか？")) {
+        for (const [id,v] of Object.entries(d.photoData || {})) if (typeof v === "string" && v.startsWith("data:image/jpeg;base64,")) await putPhoto(id, v);
+        delete d.photoData; data = d; save(); render();
+      }
     } catch(_) { alert("このファイルは読み込めませんでした。"); }
     e.target.value = "";
   }
