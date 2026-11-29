@@ -11,8 +11,10 @@
 :root[data-color="green"]{--head:#dff0c4;--sel:#c6e59a;--strong:#4a6b1c;--tab:#ecf6dd;--soft:#fafdf5;--line:#d9e5c8}
 *{box-sizing:border-box}
 body{margin:0;font-family:-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif;color:var(--text);background:var(--soft);font-size:16px}
-header{background:var(--head);color:var(--strong);padding:8px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+header{background:var(--head);color:var(--strong);padding:8px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:5}
 header b{margin-right:auto}
+header #saveBtn{background:var(--strong);color:#fff;font-weight:bold;padding:8px 26px}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--strong);color:#fff;font-weight:bold;padding:12px 22px;border-radius:24px;pointer-events:none;z-index:10;max-width:90vw}
 .notice{background:#fff3cd;padding:4px 12px;font-size:13px}
 nav{display:flex;gap:4px;overflow-x:auto;padding:8px 8px 0;border-bottom:2px solid var(--sel)}
 nav button{border:0;background:var(--tab);border-radius:8px 8px 0 0;padding:10px 14px;white-space:nowrap}
@@ -54,8 +56,9 @@ textarea{min-height:70px}
   <b>脱毛カルテ（試作）</b>
   <select id="who" aria-label="お客様を選ぶ"></select>
   <button id="add">＋新しいお客様</button>
-  <button id="export">控えを保存</button>
-  <button id="importBtn">控えを読み込む</button>
+  <button id="saveBtn">保存</button>
+  <button id="export">予備ファイルを作る</button>
+  <button id="importBtn">予備ファイルを読み込む</button>
   <button id="color"></button>
   <input type="file" id="import" accept=".json" hidden>
 </header>
@@ -63,6 +66,7 @@ textarea{min-height:70px}
 <div id="alert" hidden></div>
 <nav id="nav"></nav>
 <main id="main"></main>
+<div id="toast" role="status" hidden></div>
 
 <script>
 "use strict";
@@ -114,8 +118,14 @@ if (!data || !Array.isArray(data.customers) || !data.customers.length) {
 }
 const cur = () => data.customers.find(c => c.id === data.current) || data.customers[0];
 function save(){
-  try { localStorage.setItem(KEY, JSON.stringify(data)); }
-  catch(e) { alert("保存できませんでした。「控えを保存」でファイルに残してください。"); }
+  try { localStorage.setItem(KEY, JSON.stringify(data)); return true; }
+  catch(e) { alert("保存できませんでした。「予備ファイルを作る」でファイルに残してください。"); return false; }
+}
+let toastTimer;
+function toast(text){
+  const t = document.querySelector("#toast");
+  t.textContent = text; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, 3000);
 }
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const $ = s => document.querySelector(s);
@@ -315,15 +325,15 @@ const views = {
     <div class="stage" id="stage"><svg viewBox="${f.views[view] || f.views["全体"]}">${f.svg()}<g class="ink"></g></svg></div>`;
   },
   rec(){
-    const c = cur(), last = c.records[0];
-    const inp = (id,label,type="text",val="") => `<label class="f">${label}<input type="${type}" id="r_${id}" value="${esc(val)}" ${type === "number" ? 'step="any" inputmode="decimal"' : ""}></label>`;
+    const c = cur(), last = c.records[0], draft = c.recDraft || {};
+    const inp = (id,label,type="text",val="") => `<label class="f">${label}<input type="${type}" id="r_${id}" value="${esc(draft[id] ?? val)}" ${type === "number" ? 'step="any" inputmode="decimal"' : ""}></label>`;
     return `<div class="card"><h2>今回の施術を記録</h2><div class="grid">
       ${inp("date","施術日","date",today())}${inp("count","何回目","number",c.records.length+1)}${inp("staff","担当","text",c.info.staff)}
       ${inp("change","前回の問診からの変化（なし／内容）")}
       ${inp("part","照射した部位")}${inp("power","出力（J/cm²：光の強さ）","number")}${inp("shots","ショット数（照射回数）","number")}${inp("hz","周波数（Hz：1秒の回数）","number")}
       ${inp("before","施術前の肌の状態")}${inp("after","施術後の肌の状態")}${inp("cool","冷却の方法")}${inp("next","次回の目安日","date")}
-    </div><label class="f" style="margin-top:10px">メモ<textarea id="r_memo"></textarea></label>
-    <p class="small">登録すると、今の全身図・顔・VIOの書き込みも、この日の記録として一緒に残ります。</p>
+    </div><label class="f" style="margin-top:10px">メモ<textarea id="r_memo">${esc(draft.memo)}</textarea></label>
+    <p class="small">入力の途中も自動で保存されます。「この内容で登録」を押すと、下の記録一覧に入ります。<br>登録すると、今の全身図・顔・VIOの書き込みも、この日の記録として一緒に残ります。</p>
     <button class="primary" data-act="addRec">この内容で登録</button></div>
     <div class="card"><h2>これまでの記録${last ? `（前回 ${esc(last.date)}）` : ""}</h2>
     ${c.records.map((r,i) => `<div class="rec"><b>${esc(r.date)}　${esc(r.count)}回目</b>　担当：${esc(r.staff)}<br>
@@ -393,16 +403,20 @@ document.addEventListener("click", e => {
     const r = {};
     for (const el of document.querySelectorAll("[id^=r_]")) r[el.id.slice(2)] = el.value;
     r.draw = JSON.parse(JSON.stringify(c.draw)); r.shape = c.shape;
-    c.records.unshift(r); c.records.sort((a,b) => b.date.localeCompare(a.date)); save();
+    c.records.unshift(r); c.records.sort((a,b) => b.date.localeCompare(a.date)); delete c.recDraft; if (save()) toast("✓ 施術記録を登録しました");
   }
   else if (b.id === "add") {
     const name = prompt("お客様のお名前（試作では仮の名前にしてください）"); if (!name) return;
     const n = newCustomer(name); data.customers.push(n); data.current = n.id; tab = "info"; save();
   }
+  else if (b.id === "saveBtn") {
+    if (save()) toast(c.recDraft && Object.values(c.recDraft).some(v => v) ? "✓ 保存しました（施術記録は「この内容で登録」で一覧に入ります）" : "✓ 保存しました");
+    return;
+  }
   else if (b.id === "export") {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], {type:"application/json"}));
-    a.download = `脱毛カルテ控え_${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); return;
+    a.download = `脱毛カルテ予備_${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); return;
   }
   else if (b.id === "importBtn") return $("#import").click();
   else return;
@@ -410,6 +424,7 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("input", e => {
   const d = e.target.dataset;
+  if (e.target.id.startsWith("r_")) { (cur().recDraft ||= {})[e.target.id.slice(2)] = e.target.value; save(); }
   if (d.o) { cur()[d.o][d.k] = e.target.value; save(); if (d.k === "name") renderHeader(); }
 });
 document.addEventListener("change", async e => {
@@ -420,7 +435,7 @@ document.addEventListener("change", async e => {
       const d = JSON.parse(await e.target.files[0].text());
       const ok = Array.isArray(d.customers) && d.customers.length && d.customers.every(c => c.id && c.info && c.q && c.draw && c.agree && Array.isArray(c.parts) && Array.isArray(c.records));
       if (!ok) throw 0;
-      if (confirm("今の内容を、控えの内容に置きかえます。よろしいですか？")) { data = d; save(); render(); }
+      if (confirm("今の内容を、予備ファイルの内容に置きかえます。よろしいですか？")) { data = d; save(); render(); }
     } catch(_) { alert("このファイルは読み込めませんでした。"); }
     e.target.value = "";
   }
